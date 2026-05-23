@@ -1,0 +1,95 @@
+# SiftDental Community Edition — primary compose file
+#
+# NOTE: This is a skeleton. Backend and frontend Dockerfiles land in Phase 0.1.
+# Until then, `docker compose up` will fail on missing build contexts — that's
+# expected.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-siftdental}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-siftdental}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-siftdental}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-siftdental}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-siftdental}
+      JWT_SECRET: ${JWT_SECRET:?set in .env}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      STORAGE_LOCAL_PATH: /data/files
+      # SMTP (for password reset, etc.) — optional
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # AI (Phase 2.0) — disabled by default
+      AI_ENABLED: ${AI_ENABLED:-false}
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+      AI_MODEL_DEFAULT: ${AI_MODEL_DEFAULT:-llama3.1:8b}
+    volumes:
+      - file_storage:/data/files
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+    depends_on:
+      - backend
+    networks:
+      - internal
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  # Optional: AI features (Phase 2.0). Enable with `--profile ai`.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    restart: unless-stopped
+    volumes:
+      - ollama_models:/root/.ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    networks:
+      - internal
+    # GPU users: uncomment the deploy block and ensure nvidia-container-toolkit
+    # is installed on the host.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - capabilities: [gpu]
+
+volumes:
+  postgres_data:
+  file_storage:
+  ollama_models:
+
+networks:
+  internal:
+    driver: bridge
